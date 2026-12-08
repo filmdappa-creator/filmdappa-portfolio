@@ -288,10 +288,10 @@ const PAGE_TITLES = [
 
 // ─── VIDEO WORKS DATA ─────────────────────────────────────────────────────────
 const videoWorks = [
-  { id: "v1", brand: "Film Dappa", tag: "Post Production", title: "Cinema Showcase", src: "/videos/IMG_0243.MOV" },
-  { id: "v2", brand: "FD BrandStudio", tag: "Commercial Ad", title: "Brand Identity", src: "/videos/IMG_1966.MOV" },
+  { id: "v1", brand: "Film Dappa", tag: "Post Production", title: "Cinema Showcase", src: "/videos/IMG_0243.mp4" },
+  { id: "v2", brand: "FD BrandStudio", tag: "Commercial Ad", title: "Brand Identity", src: "/videos/IMG_1966.mp4" },
   { id: "v3", brand: "Film Dappa", tag: "Cinematic Cut", title: "Visual Story", src: "/videos/IMG_2408.MP4" },
-  { id: "v4", brand: "Film Dappa", tag: "Color & Motion", title: "Studio Grade", src: "/videos/IMG_2583.MOV" },
+  { id: "v4", brand: "Film Dappa", tag: "Color & Motion", title: "Studio Grade", src: "/videos/IMG_2583.mp4" },
   { id: "v5", brand: "FD BrandStudio", tag: "Digital Campaign", title: "Creative Growth", src: "/videos/IMG_2814.MP4" },
   { id: "v6", brand: "FD BrandStudio", tag: "Social Creative", title: "Brand Promotion", src: "/videos/IMG_2815.MP4" },
   { id: "v7", brand: "Film Dappa", tag: "DI Grading", title: "Trailer Cut", src: "/videos/IMG_2817.MP4" },
@@ -1481,12 +1481,14 @@ function Works() {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [bigScreenIdx, setBigScreenIdx] = useState<number | null>(null);
   const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [activeAudioMuted, setActiveAudioMuted] = useState<boolean>(true);
   const [isPlayingBig, setIsPlayingBig] = useState<boolean>(true);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const videoRefs = useRef<(HTMLVideoElement | null)[]>([]);
   const bigScreenVideoRef = useRef<HTMLVideoElement | null>(null);
   const bigScreenContainerRef = useRef<HTMLDivElement | null>(null);
+  const hasInteractedRef = useRef<boolean>(false);
 
   // Start all videos immediately on mount so there is never a black screen
   useEffect(() => {
@@ -1495,9 +1497,11 @@ function Works() {
         if (v) {
           v.muted = true;
           v.playsInline = true;
-          const p = v.play();
-          if (p !== undefined) {
-            p.catch(() => {});
+          if (v.paused) {
+            const p = v.play();
+            if (p !== undefined) {
+              p.catch(() => {});
+            }
           }
         }
       });
@@ -1526,6 +1530,7 @@ function Works() {
 
   // Open video in Big Screen camera container
   const openBigScreen = useCallback((idx: number) => {
+    hasInteractedRef.current = true;
     const currentVideo = videoRefs.current[idx];
     const currentTime = currentVideo ? currentVideo.currentTime : 0;
     setBigScreenIdx(idx);
@@ -1575,20 +1580,24 @@ function Works() {
       if (idx === closestIndex) {
         if (isTouchMobile) {
           videoEl.volume = 1.0;
-          videoEl.muted = isMuted;
+          // Only unmute on mobile after real user activation so autoplay never stalls
+          const targetMuted = hasInteractedRef.current ? isMuted : true;
+          videoEl.muted = targetMuted;
+          setActiveAudioMuted(targetMuted);
         }
         if (videoEl.paused) {
           const playPromise = videoEl.play();
           if (playPromise !== undefined) {
             playPromise.catch(() => {
               videoEl.muted = true;
+              setActiveAudioMuted(true);
               videoEl.play().catch(() => {});
             });
           }
         }
       } else {
         if (isTouchMobile) {
-          // On mobile: pause far offscreen cards to conserve threads, keep neighbors running
+          // On mobile: pause far offscreen cards to conserve decoder threads, keep neighbors running
           if (cardRect && (cardRect.right < containerRect.left - 60 || cardRect.left > containerRect.right + 60)) {
             if (!videoEl.paused) videoEl.pause();
           } else {
@@ -1644,24 +1653,26 @@ function Works() {
   // Mobile / Desktop sound unlock on user interaction
   useEffect(() => {
     const unlockAudio = () => {
+      hasInteractedRef.current = true;
       if (playingIdx !== null && videoRefs.current[playingIdx]) {
         const v = videoRefs.current[playingIdx];
         if (v && v.muted && !isMuted) {
           v.muted = false;
           v.volume = 1.0;
-          v.play().catch(() => {});
+          setActiveAudioMuted(false);
+          v.play().catch(() => {
+            v.muted = true;
+            setActiveAudioMuted(true);
+            v.play().catch(() => {});
+          });
         }
       }
     };
-    window.addEventListener("touchstart", unlockAudio, { passive: true });
     window.addEventListener("pointerdown", unlockAudio, { passive: true });
-    window.addEventListener("mousemove", unlockAudio, { passive: true, once: true });
-    window.addEventListener("scroll", unlockAudio, { passive: true });
+    window.addEventListener("keydown", unlockAudio, { passive: true });
     return () => {
-      window.removeEventListener("touchstart", unlockAudio);
       window.removeEventListener("pointerdown", unlockAudio);
-      window.removeEventListener("mousemove", unlockAudio);
-      window.removeEventListener("scroll", unlockAudio);
+      window.removeEventListener("keydown", unlockAudio);
     };
   }, [playingIdx, isMuted]);
 
@@ -1678,10 +1689,12 @@ function Works() {
       if (i === idx) {
         v.muted = false;
         v.volume = 1.0;
+        setActiveAudioMuted(false);
         const p = v.play();
         if (p !== undefined) {
           p.catch(() => {
             v.muted = true;
+            setActiveAudioMuted(true);
             v.play().catch(() => {});
           });
         }
@@ -1701,16 +1714,19 @@ function Works() {
     if (v) {
       v.muted = true;
     }
+    setActiveAudioMuted(true);
   };
 
   // Toggle mute on inline reel video
   const handleToggleInlineMute = (idx: number) => {
+    hasInteractedRef.current = true;
     const video = videoRefs.current[idx];
     if (!video) return;
     const nextMuted = !video.muted;
     video.muted = nextMuted;
     video.volume = 1.0;
     setIsMuted(nextMuted);
+    setActiveAudioMuted(nextMuted);
     if (video.paused) {
       video.play().catch(() => {});
     }
@@ -1718,6 +1734,7 @@ function Works() {
 
   // Single click: toggle audio / play-pause inline
   const handleInlineClick = (idx: number) => {
+    hasInteractedRef.current = true;
     const video = videoRefs.current[idx];
     if (!video) return;
 
@@ -1727,8 +1744,10 @@ function Works() {
       setPlayingIdx(idx);
       video.volume = 1.0;
       video.muted = isMuted;
+      setActiveAudioMuted(isMuted);
       video.play().catch(() => {
         video.muted = true;
+        setActiveAudioMuted(true);
         video.play().catch(() => {});
       });
     }
@@ -2451,7 +2470,7 @@ function Works() {
                     {hoveredIdx === idx ? (
                       <span className="pointer-events-auto flex items-center gap-1.5 text-[8.5px] font-mono font-bold px-2.5 py-1 rounded-full border border-amber-400/50 bg-black/85 text-amber-300 backdrop-blur-md shadow-lg animate-pulse">
                         <Volume2 size={11} className="text-amber-400" />
-                        <span>AUDIO PLAYING</span>
+                        <span>{activeAudioMuted ? "CLICK FOR SOUND" : "AUDIO PLAYING"}</span>
                       </span>
                     ) : isPlayingInline ? (
                       <button
@@ -2461,19 +2480,19 @@ function Works() {
                         }}
                         className="pointer-events-auto flex items-center gap-1.5 text-[8.5px] font-mono font-bold px-2.5 py-1 rounded-full border backdrop-blur-md cursor-pointer transition-transform hover:scale-105 active:scale-95 shadow-md"
                         style={{
-                          background: (videoRefs.current[idx]?.muted ?? isMuted)
+                          background: activeAudioMuted
                             ? "rgba(255, 165, 0, 0.9)"
                             : "rgba(0, 0, 0, 0.8)",
-                          color: (videoRefs.current[idx]?.muted ?? isMuted)
+                          color: activeAudioMuted
                             ? "#111111"
                             : "#22C55E",
-                          borderColor: (videoRefs.current[idx]?.muted ?? isMuted)
+                          borderColor: activeAudioMuted
                             ? "rgba(255, 255, 255, 0.4)"
                             : "rgba(34, 197, 94, 0.4)",
                         }}
-                        title={(videoRefs.current[idx]?.muted ?? isMuted) ? "Unmute Sound" : "Mute Sound"}
+                        title={activeAudioMuted ? "Unmute Sound" : "Mute Sound"}
                       >
-                        {(videoRefs.current[idx]?.muted ?? isMuted) ? (
+                        {activeAudioMuted ? (
                           <>
                             <VolumeX size={11} />
                             <span>TAP FOR SOUND</span>
